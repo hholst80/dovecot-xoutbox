@@ -9,6 +9,7 @@
 #include "iostream-temp.h"
 #include "program-client.h"
 #include "str.h"
+#include "seq-range-array.h"
 
 #define OUTBOX "OUTBOX"
 
@@ -155,6 +156,36 @@ static bool submit(struct mailbox *box, struct istream *message)
     return status == PROGRAM_CLIENT_EXIT_STATUS_SUCCESS;
 }
 
+/* Use a separate view so the selected mailbox keeps its IMAP sequence
+   numbers until normal synchronization. Never expunge by Message-ID. */
+static bool remove_copy(struct mailbox *box,
+                        const struct mail_transaction_commit_changes *changes)
+{
+    if (!array_is_created(&changes->saved_uids) ||
+        array_count(&changes->saved_uids) != 1 || changes->uid_validity == 0)
+        return FALSE;
+    const struct seq_range *range = array_front(&changes->saved_uids);
+    if (range->seq1 == 0 || range->seq1 != range->seq2)
+        return FALSE;
+    struct mailbox *out = mailbox_alloc(box->list, OUTBOX, 0);
+    struct mailbox_status status;
+    bool ok = FALSE;
+    if (mailbox_open(out) == 0 &&
+        mailbox_sync(out, MAILBOX_SYNC_FLAG_FULL_READ) == 0 &&
+        mailbox_get_status(out, STATUS_UIDVALIDITY, &status) == 0 &&
+        status.uidvalidity == changes->uid_validity) {
+        struct mailbox_transaction_context *tx =
+            mailbox_transaction_begin(out, 0, "XOUTBOXSENT cleanup");
+        struct mail *mail = mail_alloc(tx, 0, NULL);
+        if (mail_set_uid(mail, range->seq1))
+            mail_expunge(mail);
+        mail_free(&mail);
+        ok = mailbox_transaction_commit(&tx) == 0;
+    }
+    mailbox_free(&out);
+    return ok;
+}
+
 static int commit(struct mailbox_transaction_context *t,
                   struct mail_transaction_commit_changes *changes)
 {
@@ -169,11 +200,18 @@ static int commit(struct mailbox_transaction_context *t,
         return reject(box, "OUTBOX submission not confirmed");
     }
     release_message(p);
+    bool cleanup = MODULE_CONTEXT(box->storage->user, sent_id) != NULL;
+    if (cleanup)
+        t->flags |= MAILBOX_TRANSACTION_FLAG_ASSIGN_UIDS;
     /* Acceptance cannot be rolled back if the storage commit fails. */
     if (super->transaction_commit(t, changes) < 0) {
         e_error(box->event, "xoutbox: storage commit failed after acceptance");
         return reject(box, "Message accepted but OUTBOX storage failed");
     }
+    /* A successful helper has saved Sent or a durable recovery job.
+       Cleanup failure must never turn acceptance into a retry. */
+    if (cleanup && !remove_copy(box, changes))
+        e_warning(box->event, "xoutbox: deferred OUTBOX cleanup to retention policy");
     return 0;
 }
 

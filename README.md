@@ -10,7 +10,7 @@ S: A1 OK [COPYUID 123 42 17] Copy completed.
 ```
 
 The client can also use `APPEND` for a new message or `COPY` for a saved
-message. A successful submission leaves a copy in OUTBOX. The plugin
+message. By default a successful submission leaves a copy in OUTBOX. The plugin
 rejects multi-message transactions and moves into OUTBOX. Flag changes
 and reads never invoke the program.
 
@@ -118,6 +118,12 @@ S: A1 OK Enabled.
 Check both responses. After activation the plugin passes `XOUTBOXSENT=1`
 for all outbox submissions on this connection. The client must then skip
 its own automatic Sent copy. Other connections keep their own state.
+
+On an enabled connection the plugin commits OUTBOX, then immediately
+expunges only the assigned UID after checking UIDVALIDITY. The helper
+must have saved Sent or recorded a durable filing request. An APPENDUID
+or COPYUID can therefore refer to a copy already removed. Cleanup failure
+does not invalidate acceptance. Keep autoexpunge as a fallback.
 The integration tests in xoutbox-submit cover both modes.
 
 ## Results and recovery
