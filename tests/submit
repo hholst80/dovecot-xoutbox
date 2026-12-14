@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/home"
+test "$1" = lab
+cat > message
+echo invoked >> calls
+if [ "$(cat status)" = postfix ]; then
+    exec /usr/sbin/sendmail -i -t -f a@example.invalid < message
+fi
+exit "$(cat status)"
