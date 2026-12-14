@@ -37,6 +37,14 @@ Install an administrator-controlled executable at
 The plugin runs it with the mail user's privileges. The first argument
 is the Dovecot username. Standard input contains the full stored message,
 including any Bcc header. The plugin sets a 30-second input idle timeout.
+It passes the staged byte count in `XOUTBOX_SIZE`. Compare it with the
+bytes read before invoking the MTA. Early EOF may indicate a lost writer.
+
+The optional [xoutbox-submit](https://github.com/hholst80/xoutbox-submit)
+helper checks this length and files a private Maildir copy. Configure it
+before enabling server filing. It accepts the default executable path or
+the explicit `SUBMIT=/usr/local/libexec/dovecot-submit` entry point.
+Keep existing custom adapters at a separate path if installing that helper.
 
 The program must authorize the account and sender, select an authorized
 envelope sender, validate recipients and prevent disclosure of blind
@@ -44,16 +52,20 @@ recipients. Return zero only after the local MTA accepts the message.
 Any other exit code or execution failure results in an IMAP error.
 Keep the executable and its parent directories outside user control.
 
-For example, the following adapter illustrates local Postfix submission
-for one trusted account. Replace the example address in both places.
-It fixes the envelope sender. Configure separate header sender and
-recipient policy before allowing untrusted clients to use it.
+For one trusted test account, a minimal Postfix adapter can stage input
+and check the length before submission. This example fixes the envelope
+sender and assumes separate header and recipient policy at the MTA.
 
 ```sh
 #!/bin/sh
 set -eu
 [ "$1" = "alice@example.org" ] || exit 77
-exec /usr/sbin/sendmail -i -t -f alice@example.org
+umask 077
+file=$(mktemp)
+trap 'rm -f "$file"' EXIT
+cat > "$file"
+[ "$(wc -c < "$file")" -eq "$XOUTBOX_SIZE" ] || exit 65
+/usr/sbin/sendmail -i -t -f alice@example.org < "$file"
 ```
 
 ## Dovecot configuration

@@ -63,6 +63,13 @@ with imaplib.IMAP4("127.0.0.1", timeout=10) as m:
     check(m.append("OUTBOX", None, None, large))
     assert (home / "message").read_bytes().replace(b"\r\n", b"\n") == large.replace(b"\r\n", b"\n")
     assert calls() == before + 1
+    # Filing out of OUTBOX must never trigger a second submission.
+    check(m.create("Sent"))
+    check(m.select("OUTBOX"))
+    check(m.uid("MOVE", "1", "Sent"))
+    check(m.uid("COPY", "2", "Sent"))
+    assert int(check(m.select("Sent"))[0]) == 2
+    assert calls() == before + 1
     if os.getenv("TEST_POSTFIX") == "1":
         spool = Path("/var/spool/postfix/maildrop")
         previous = set(spool.iterdir())

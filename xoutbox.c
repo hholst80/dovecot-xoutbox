@@ -109,12 +109,19 @@ static void rollback(struct mailbox_transaction_context *t)
 
 static bool submit(struct mailbox *box, struct istream *message)
 {
+    uoff_t size;
+    if (i_stream_get_size(message, TRUE, &size) != 1) {
+        e_error(box->event, "xoutbox: cannot measure staged message");
+        return FALSE;
+    }
     const struct program_client_parameters params = {
         .input_idle_timeout_msecs = 30000
     };
     const char *args[] = { box->storage->user->username, NULL };
     struct program_client *pc = program_client_local_create(
         box->event, XOUTBOX_SUBMIT, args, &params);
+    /* A pipe EOF alone does not distinguish success from a lost writer. */
+    program_client_set_env(pc, "XOUTBOX_SIZE", t_strdup_printf("%"PRIuUOFF_T, size));
     program_client_set_input(pc, message);
     enum program_client_exit_status status = program_client_run(pc);
     program_client_destroy(&pc);
