@@ -18,6 +18,8 @@ def check(response, expected="OK"):
 with imaplib.IMAP4("127.0.0.1", timeout=10) as m:
     m.login("lab", "local-only")
     assert b"XOUTBOX=OUTBOX" in check(m.capability())[0].split()
+    check(m._simple_command("ENABLE", "XOUTBOXSENT"))
+    assert m.response("ENABLED")[1] == [None]
     check(m.create("Drafts"))
     check(m.append("Drafts", None, None, message))
     check(m.append("Drafts", None, None, message))

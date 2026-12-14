@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "imap-common.h"
+#include "imap-feature.h"
 #include "mail-storage-private.h"
 #include "mail-storage-hooks.h"
 #include "mail-namespace.h"
@@ -17,6 +18,30 @@ const char xoutbox_plugin_binary_dependency[] = "imap";
 static struct module *plugin;
 static imap_client_created_func_t *next_client;
 static MODULE_CONTEXT_DEFINE_INIT(context_id, &mail_storage_module_register);
+static MODULE_CONTEXT_DEFINE_INIT(sent_id, &mail_user_module_register);
+
+/* Each IMAP connection has its own mail_user. Mark only the user whose
+   ENABLE succeeded, even when several connections share a process. */
+static bool enable_sent(struct client *client)
+{
+    if (!mail_user_is_plugin_loaded(client->user, plugin))
+        return FALSE;
+    const char *const *caps = t_strsplit_spaces(str_c(client->capability_string), " ");
+    const char *sent = NULL;
+    for (; *caps != NULL; ++caps) {
+        if (strncasecmp(*caps, "XOUTBOXSENT=", 12) != 0)
+            continue;
+        if (sent != NULL)
+            return FALSE;
+        sent = *caps + 12;
+    }
+    if (sent == NULL || *sent == '\0' || strcasecmp(sent, OUTBOX) == 0)
+        return FALSE;
+    union mail_user_module_context *marker =
+        p_new(client->user->pool, union mail_user_module_context, 1);
+    MODULE_CONTEXT_SET_SELF(client->user, sent_id, marker);
+    return TRUE;
+}
 
 struct pending {
     union mailbox_transaction_module_context module_ctx;
@@ -122,6 +147,8 @@ static bool submit(struct mailbox *box, struct istream *message)
         box->event, XOUTBOX_SUBMIT, args, &params);
     /* A pipe EOF alone does not distinguish success from a lost writer. */
     program_client_set_env(pc, "XOUTBOX_SIZE", t_strdup_printf("%"PRIuUOFF_T, size));
+    program_client_set_env(pc, "XOUTBOXSENT",
+                           MODULE_CONTEXT(box->storage->user, sent_id) ? "1" : "0");
     program_client_set_input(pc, message);
     enum program_client_exit_status status = program_client_run(pc);
     program_client_destroy(&pc);
@@ -173,6 +200,9 @@ static const struct mail_storage_hooks hooks = { .mailbox_allocated = allocated 
 
 static void client_created(struct client **client)
 {
+    unsigned int idx;
+    if (!imap_feature_lookup("XOUTBOXSENT", &idx))
+        imap_feature_register("XOUTBOXSENT", 0, enable_sent);
     if (mail_user_is_plugin_loaded((*client)->user, plugin))
         client_add_capability(*client, "XOUTBOX=" OUTBOX);
     if (next_client != NULL)

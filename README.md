@@ -41,8 +41,8 @@ It passes the staged byte count in `XOUTBOX_SIZE`. Compare it with the
 bytes read before invoking the MTA. Early EOF may indicate a lost writer.
 
 The optional [xoutbox-submit](https://github.com/hholst80/xoutbox-submit)
-helper checks this length and files a private Maildir copy. Configure it
-before enabling server filing. It accepts the default executable path or
+helper checks this length and can file a private Maildir copy. It accepts
+the default executable path or
 the explicit `SUBMIT=/usr/local/libexec/dovecot-submit` entry point.
 Keep existing custom adapters at a separate path if installing that helper.
 
@@ -90,6 +90,35 @@ protocol imap {
 
 **Copying mail into OUTBOX sends it.** Exclude OUTBOX from IMAP restores
 and automatic synchronization. Restrict access to its owner.
+
+## Optional server filing
+
+Install a helper that honors the per-call variable `XOUTBOXSENT`. Older
+versions of xoutbox-submit always filed a copy. Upgrade both components
+together before enabling this option. Configure the helper's destination,
+recovery, owner notifications and outbox cleanup first. Then add this
+setting inside `protocol imap` for the applicable accounts.
+
+```text
+imap_capability {
+  "XOUTBOXSENT=Sent" = yes
+}
+```
+
+The value names the separate Sent mailbox configured in the helper.
+The plugin sets `XOUTBOXSENT=0` on each submission by default. To request
+server filing, issue this command after login and before selecting a mailbox.
+
+```text
+C: A1 ENABLE XOUTBOXSENT
+S: * ENABLED XOUTBOXSENT
+S: A1 OK Enabled.
+```
+
+Check both responses. After activation the plugin passes `XOUTBOXSENT=1`
+for all outbox submissions on this connection. The client must then skip
+its own automatic Sent copy. Other connections keep their own state.
+The integration tests in xoutbox-submit cover both modes.
 
 ## Results and recovery
 
